@@ -272,6 +272,11 @@ function Dashboard() {
   const [rangeTouched, setRangeTouched] = useState(false);
   const [clients, setClients] = useState([]);
   const [clientKey, setClientKey] = useState(null);
+  const [year, setYear] = useState(() => {
+    const y = new URLSearchParams(window.location.search).get("year");
+    return y && /^\d{4}$/.test(y) ? y : String(new Date().getFullYear());
+  });
+  const [availableYears, setAvailableYears] = useState(["2026", "2027"]);
   const [trackerUrl, setTrackerUrl] = useState(null);
   // Umbrales compartidos con cartera.html (localStorage) -- este panel solo los lee, se
   // editan desde el panel "⚙ Umbrales" de la vista de cartera.
@@ -287,12 +292,17 @@ function Dashboard() {
     if (!rangeTouched) setRange({ start: dailyBounds.first, end: dailyBounds.last });
   }, [dailyBounds, rangeTouched]);
 
-  const fetchLive = (key) => {
+  const fetchLive = (key, targetYear) => {
+    const y = targetYear || year;
     setStatus("loading");
     const clientParam = key ? "&client=" + encodeURIComponent(key) : "";
-    fetch("/api/sheet?t=" + Date.now() + clientParam)
+    const yearParam = y ? "&year=" + encodeURIComponent(y) : "";
+    fetch("/api/sheet?t=" + Date.now() + clientParam + yearParam)
       .then((r) => r.json())
       .then((json) => {
+        if (Array.isArray(json.availableYears) && json.availableYears.length) {
+          setAvailableYears(json.availableYears);
+        }
         if (json.ok && json.daily && json.daily.length) {
           setDaily(json.daily);
           setUltimaAgenda(json.ultimaAgenda || null);
@@ -313,23 +323,28 @@ function Dashboard() {
   };
 
   // Al montar: cargar la lista de clientes y luego los datos del primero -- o del que venga
-  // en la URL (?client=clave), que es como llega el clic desde la cartera de clientes.
+  // en la URL (?client=clave&year=YYYY), que es como llega el clic desde la cartera de clientes.
   useEffect(() => {
-    const urlClient = new URLSearchParams(window.location.search).get("client");
-    fetch("/api/sheet?list=1&t=" + Date.now())
+    const params = new URLSearchParams(window.location.search);
+    const urlClient = params.get("client");
+    const urlYear = params.get("year") && /^\d{4}$/.test(params.get("year")) ? params.get("year") : year;
+    fetch("/api/sheet?list=1&year=" + encodeURIComponent(urlYear) + "&t=" + Date.now())
       .then((r) => r.json())
       .then((json) => {
+        if (Array.isArray(json.availableYears) && json.availableYears.length) {
+          setAvailableYears(json.availableYears);
+        }
         if (json.ok && json.clients && json.clients.length) {
           setClients(json.clients);
           const fromUrl = urlClient && json.clients.find((c) => c.key === urlClient.toLowerCase());
           const first = (fromUrl || json.clients[0]).key;
           setClientKey(first);
-          fetchLive(first);
+          fetchLive(first, urlYear);
         } else {
-          fetchLive();
+          fetchLive(urlClient, urlYear);
         }
       })
-      .catch(() => fetchLive());
+      .catch(() => fetchLive(urlClient, urlYear));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -350,7 +365,14 @@ function Dashboard() {
     const key = e.target.value;
     setClientKey(key);
     setRangeTouched(false);
-    fetchLive(key);
+    fetchLive(key, year);
+  };
+
+  const handleYearChange = (e) => {
+    const nextYear = e.target.value;
+    setYear(nextYear);
+    setRangeTouched(false);
+    fetchLive(clientKey, nextYear);
   };
 
   const currentClientName = clientKey
@@ -467,6 +489,16 @@ function Dashboard() {
                 ))}
               </select>
             )}
+            <select
+              style={styles.clientSelect}
+              value={year}
+              onChange={handleYearChange}
+              aria-label="Seleccionar año"
+            >
+              {Array.from(new Set([...availableYears, year])).sort().map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
             {trackerUrl && (
               <a
                 href={trackerUrl}

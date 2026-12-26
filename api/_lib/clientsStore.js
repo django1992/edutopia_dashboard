@@ -1,19 +1,14 @@
 // api/_lib/clientsStore.js — registro dinámico de clientes respaldado por Vercel Blob privado.
 //
-// Permite agregar, editar, pausar/reactivar y eliminar clientes desde la pestaña Configuración
-// del dashboard con efecto inmediato (sin tocar variables de entorno ni hacer Redeploy).
-//
-// Compatibilidad hacia atrás (migración sin cortes):
-//   - Si todavía no existe config/clients.json en Vercel Blob (primer uso), cae automáticamente
-//     a los clientes configurados por variables de entorno SHEET_ID_<CLAVE> / CLIENT_NAME_<CLAVE>
-//     más las ciudades de clients.json.
-//   - Al primer cambio guardado desde Configuración, la lista completa (los existentes + el cambio)
-//     se persiste en Vercel Blob privado y pasa a ser la fuente de verdad.
+// Soporta múltiples años por cliente mediante `sheetsByYear` (ej. { "2026": "ID1", "2027": "ID2" }),
+// manteniendo compatibilidad hacia atrás con el campo legado `sheetId` y con las variables de
+// entorno `SHEET_ID_<CLAVE>` / `CLIENT_NAME_<CLAVE>` (que se asignan al año "2026").
 
 const fs = require("fs");
 const { getClients: getEnvClientsRaw } = require("./sheetCore");
 
 const BLOB_PATH = "config/clients.json";
+const DEFAULT_YEARS = ["2026", "2027"];
 
 let LEGACY_CITIES = {};
 try {
@@ -54,16 +49,62 @@ function slugifyKey(name, existingKeys) {
   return `${base}_${n}`;
 }
 
+function normalizeYear(y) {
+  const s = String(y || "").trim();
+  return /^\d{4}$/.test(s) ? s : null;
+}
+
 function normalizeClient(c) {
+  const sheetsByYear = {};
+  if (c.sheetsByYear && typeof c.sheetsByYear === "object") {
+    for (const [y, val] of Object.entries(c.sheetsByYear)) {
+      const yr = normalizeYear(y);
+      const id = val ? String(val).trim() : "";
+      if (yr && id) sheetsByYear[yr] = id;
+    }
+  }
+  const legacyId = String(c.sheetId || "").trim();
+  if (Object.keys(sheetsByYear).length === 0 && legacyId) {
+    sheetsByYear["2026"] = legacyId;
+  }
+
+  const years = Object.keys(sheetsByYear).sort();
+  const primarySheetId = sheetsByYear["2026"] || (years.length ? sheetsByYear[years[years.length - 1]] : legacyId);
+
   return {
     key: String(c.key || "").toLowerCase(),
     name: String(c.name || c.key || "").trim(),
-    sheetId: String(c.sheetId || "").trim(),
+    sheetId: primarySheetId,
+    sheetsByYear,
     city: c.city && String(c.city).trim() ? String(c.city).trim() : null,
     active: c.active !== false,
     createdAt: c.createdAt || null,
     updatedAt: c.updatedAt || null,
   };
+}
+
+function sheetIdForYear(client, year) {
+  if (!client) return null;
+  const yr = normalizeYear(year);
+  if (yr && client.sheetsByYear && client.sheetsByYear[yr]) {
+    return client.sheetsByYear[yr];
+  }
+  if (!yr) {
+    return client.sheetId || (client.sheetsByYear && Object.values(client.sheetsByYear)[0]) || null;
+  }
+  return null;
+}
+
+function getAvailableYears(clients) {
+  const set = new Set(DEFAULT_YEARS);
+  (clients || []).forEach((c) => {
+    if (c && c.sheetsByYear) {
+      Object.keys(c.sheetsByYear).forEach((y) => {
+        if (normalizeYear(y)) set.add(y);
+      });
+    }
+  });
+  return Array.from(set).sort();
 }
 
 function getEnvClients() {
@@ -72,6 +113,7 @@ function getEnvClients() {
       key: c.key,
       name: c.name,
       sheetId: c.sheetId,
+      sheetsByYear: { "2026": c.sheetId },
       city: legacyCityFor(c.key),
       active: true,
     })
@@ -105,7 +147,6 @@ async function writeToBlob(payload) {
 }
 
 async function loadClientsStore() {
-  // Soporte opcional para pruebas locales sin tocar el Blob de producción.
   if (process.env.CLIENTS_STORE_LOCAL_FILE) {
     try {
       if (fs.existsSync(process.env.CLIENTS_STORE_LOCAL_FILE)) {
@@ -119,7 +160,7 @@ async function loadClientsStore() {
         }
       }
     } catch (e) {
-      // Si el archivo local falla o está vacío, cae al fallback de variables de entorno.
+      // Fallback a env vars si el archivo local falla
     }
   } else if (process.env.BLOB_READ_WRITE_TOKEN) {
     const data = await readFromBlob();
@@ -152,7 +193,7 @@ async function saveClientsStore(clients) {
     .sort((a, b) => a.name.localeCompare(b.name, "es"));
 
   const payload = {
-    version: 1,
+    version: 2,
     updatedAt: new Date().toISOString(),
     clients: normalized,
   };
@@ -175,9 +216,13 @@ async function saveClientsStore(clients) {
 module.exports = {
   extractSheetId,
   slugifyKey,
+  normalizeYear,
+  sheetIdForYear,
+  getAvailableYears,
   getEnvClients,
   loadClientsStore,
   getActiveClients,
   saveClientsStore,
+  DEFAULT_YEARS,
   BLOB_PATH,
 };

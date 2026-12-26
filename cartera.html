@@ -22,13 +22,15 @@
 </div>
 <script type="text/plain" id="app-source">
 
-const { useState, useEffect, useMemo } = React;
+const { useState, useEffect, useMemo, useRef } = React;
 
 // ---- Umbrales de semáforo, uno por métrica (ROAS, Agendamiento, Asistencia, Cierre) --
 // editables desde la propia página, se guardan en localStorage y los define/migra/expone
 // lib/aggregate.js (DEFAULT_THRESHOLDS, loadThresholds, saveThresholds, classifyThreshold)
 // para que index.html use exactamente los mismos valores. ----
 const CACHE_KEY = "cartera:lastPortfolio";
+const YEAR_KEY = "cartera:year";
+const DEFAULT_YEARS = ["2026", "2027"];
 const FIN_CACHE_KEY = "cartera:lastFinanzas";
 const VIEW_KEY = "cartera:view";
 const REFRESH_MS = 5 * 60 * 1000;
@@ -103,8 +105,23 @@ function saveCache(key, value) {
 }
 
 function Cartera() {
-  const [portfolio, setPortfolio] = useState(() => loadCache(CACHE_KEY, { clients: [], syncedAt: null }));
-  const [status, setStatus] = useState(() => (loadCache(CACHE_KEY, null) ? "cached-initial" : "loading"));
+  const initialYear = (() => {
+    const saved = loadCache(YEAR_KEY, null);
+    if (saved && /^\d{4}$/.test(String(saved))) return String(saved);
+    return String(new Date().getFullYear());
+  })();
+  const cacheKeyFor = (y) => CACHE_KEY + ":" + y;
+  const [year, setYear] = useState(initialYear);
+  const [availableYears, setAvailableYears] = useState(DEFAULT_YEARS);
+  const [portfolio, setPortfolio] = useState(
+    () => loadCache(cacheKeyFor(initialYear), loadCache(CACHE_KEY, { clients: [], syncedAt: null }))
+  );
+  const [status, setStatus] = useState(
+    () => (loadCache(cacheKeyFor(initialYear), loadCache(CACHE_KEY, null)) ? "cached-initial" : "loading")
+  );
+  const reqSeqRef = useRef(0);
+  const yearRef = useRef(initialYear);
+  yearRef.current = year;
   const [errorMsg, setErrorMsg] = useState(null);
   const [thresholds, setThresholds] = useState(() => loadThresholds());
   const [showThresholds, setShowThresholds] = useState(false);
@@ -128,25 +145,44 @@ function Cartera() {
   useEffect(() => { saveThresholds(thresholds); }, [thresholds]);
   useEffect(() => { saveCache(VIEW_KEY, view); }, [view]);
 
-  const fetchLive = () => {
-    setStatus((s) => (s === "cached-initial" ? s : "loading"));
-    fetch("/api/portfolio?t=" + Date.now())
+  const fetchLive = (targetYear) => {
+    const y = targetYear || yearRef.current;
+    const reqId = ++reqSeqRef.current;
+    setStatus("loading");
+    fetch("/api/portfolio?year=" + encodeURIComponent(y) + "&t=" + Date.now())
       .then((r) => r.json())
       .then((json) => {
-        if (json.ok && json.clients && json.clients.length) {
+        if (reqId !== reqSeqRef.current) return;
+        if (json.ok && Array.isArray(json.clients)) {
           setPortfolio(json);
+          if (Array.isArray(json.availableYears) && json.availableYears.length) {
+            setAvailableYears(json.availableYears);
+          }
           setStatus("live");
           setErrorMsg(null);
-          saveCache(CACHE_KEY, json);
+          saveCache(cacheKeyFor(y), json);
         } else {
           setStatus("cached-error");
           setErrorMsg(json.error || "Respuesta inválida del servidor");
         }
       })
       .catch((err) => {
+        if (reqId !== reqSeqRef.current) return;
         setStatus("cached-error");
         setErrorMsg(String(err));
       });
+  };
+
+  const handleYearChange = (nextYear) => {
+    if (nextYear === year) return;
+    setYear(nextYear);
+    yearRef.current = nextYear;
+    saveCache(YEAR_KEY, nextYear);
+    setRangeTouched(false);
+    setRange({ start: null, end: null });
+    const cached = loadCache(cacheKeyFor(nextYear), null);
+    setPortfolio(cached || { clients: [], syncedAt: null });
+    fetchLive(nextYear);
   };
 
   const fetchFinanzas = () => {
@@ -470,7 +506,7 @@ function Cartera() {
   const sortArrow = (col) => (sortBy.col === col ? (sortBy.dir === "asc" ? " ▲" : " ▼") : "");
 
   const linkFor = (key) => {
-    const p = new URLSearchParams({ client: key });
+    const p = new URLSearchParams({ client: key, year });
     if (range.start && range.end) { p.set("start", range.start); p.set("end", range.end); }
     return "/?" + p.toString();
   };
@@ -482,6 +518,7 @@ function Cartera() {
 
   const ctx = {
     portfolio, status, errorMsg, fetchLive,
+    year, availableYears, handleYearChange,
     thresholds, setThresholds, showThresholds, setShowThresholds,
     query, setQuery, sortBy, setSortBy, toggleSort, sortArrow,
     bounds, ALL_MONTHS, range, setRange, rangeTouched, setRangeTouched, isFullRange, rangeLabel,
@@ -550,9 +587,27 @@ function Cartera() {
         </div>
       )}
 
-      {view === "tabla" && <VistaTabla ctx={ctx} />}
-      {view === "sala" && <VistaSala ctx={ctx} />}
-      {view === "tarjetas" && <VistaTarjetas ctx={ctx} />}
+      {view !== "finanzas" && view !== "config" && status === "live" && rows.length === 0 ? (
+        <div style={isDark ? styles.yearEmptyDark : styles.finEmptyBox} className="odv-fade">
+          <div style={isDark ? { ...styles.finEmptyTitle, color: "#F2F7F5" } : styles.finEmptyTitle}>
+            Todavía no hay clientes con tracker configurado para {year}
+          </div>
+          <div style={isDark ? { ...styles.finEmptyText, color: "#A4B6B3" } : styles.finEmptyText}>
+            Puedes vincular el Google Sheets de {year} de tus clientes existentes (o agregar nuevos) desde la pestaña <b>Configuración</b>, o volver a otro año en el selector superior.
+          </div>
+          <div style={{ marginTop: 16 }}>
+            <button type="button" style={styles.cfgPrimaryBtn} onClick={() => setView("config")}>
+              Ir a Configuración →
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {view === "tabla" && <VistaTabla ctx={ctx} />}
+          {view === "sala" && <VistaSala ctx={ctx} />}
+          {view === "tarjetas" && <VistaTarjetas ctx={ctx} />}
+        </>
+      )}
       {view === "finanzas" && <VistaFinanzas ctx={ctx} />}
       {view === "config" && <VistaConfiguracion ctx={ctx} />}
       </div>
@@ -684,8 +739,10 @@ function Sidebar({ ctx }) {
 }
 
 function TopBar({ ctx }) {
-  const { rows, status, portfolio, fetchLive, showThresholds, setShowThresholds, bounds, ALL_MONTHS,
+  const { rows, status, portfolio, fetchLive, year, availableYears, handleYearChange, showThresholds, setShowThresholds, bounds, ALL_MONTHS,
     range, setRange, rangeTouched, setRangeTouched, isFullRange, view, isDark } = ctx;
+
+  const yearOptions = Array.from(new Set([...(availableYears || DEFAULT_YEARS), year])).sort();
 
   const titleFor = {
     tabla: "Todos los clientes",
@@ -713,7 +770,7 @@ function TopBar({ ctx }) {
             ? "ingresos, gastos y utilidad de la empresa, mes a mes"
             : view === "config"
               ? "agrega, edita, pausa o elimina clientes con efecto inmediato (sin redeploy)"
-              : <>{rows.length} cuenta{rows.length === 1 ? "" : "s"} · {ctx.rangeLabel} · cifras exactas por día</>}
+              : <>{rows.length} cuenta{rows.length === 1 ? "" : "s"} · {year} · {ctx.rangeLabel} · cifras exactas por día</>}
         </div>
         {ctx.isMobile && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
@@ -769,7 +826,7 @@ function TopBar({ ctx }) {
               {status === "cached-initial" && (
                 <span style={{ ...s.statusBadge, color: "#8AA19E" }}>● Datos guardados</span>
               )}
-              <span className="odv-refresh" style={s.refreshBtn} onClick={fetchLive} title="Actualizar ahora">
+              <span className="odv-refresh" style={s.refreshBtn} onClick={() => fetchLive()} title="Actualizar ahora">
                 ↻ Actualizar
               </span>
               <span
@@ -783,25 +840,39 @@ function TopBar({ ctx }) {
           )}
         </div>
 
-        {bounds && view !== "finanzas" && view !== "config" && (
+        {view !== "finanzas" && view !== "config" && (
           <div style={styles.pillRow}>
-            <button
-              className="odv-pill"
-              style={isFullRange ? styles.pillActive : styles.pill}
-              onClick={() => { setRangeTouched(false); setRange({ start: bounds.first, end: bounds.last }); }}
+            <select
+              value={year}
+              onChange={(e) => handleYearChange(e.target.value)}
+              aria-label="Seleccionar año"
+              style={isDark ? styles.yearSelectDark : styles.yearSelect}
             >
-              Acumulado
-            </button>
-            {ALL_MONTHS.map((m) => (
-              <button
-                key={m.key}
-                className="odv-pill"
-                style={range.start === m.start && range.end === m.end ? styles.pillActive : styles.pill}
-                onClick={() => { setRangeTouched(true); setRange({ start: m.start, end: m.end }); }}
-              >
-                {MONTH_LABELS[m.key.slice(5, 7)] + (multiYear ? " " + m.key.slice(2, 4) : "")}
-              </button>
-            ))}
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
+            {bounds && (
+              <>
+                <button
+                  className="odv-pill"
+                  style={isFullRange ? styles.pillActive : styles.pill}
+                  onClick={() => { setRangeTouched(false); setRange({ start: bounds.first, end: bounds.last }); }}
+                >
+                  Acumulado
+                </button>
+                {ALL_MONTHS.map((m) => (
+                  <button
+                    key={m.key}
+                    className="odv-pill"
+                    style={range.start === m.start && range.end === m.end ? styles.pillActive : styles.pill}
+                    onClick={() => { setRangeTouched(true); setRange({ start: m.start, end: m.end }); }}
+                  >
+                    {MONTH_LABELS[m.key.slice(5, 7)] + (multiYear ? " " + m.key.slice(2, 4) : "")}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -1600,6 +1671,7 @@ function VistaConfiguracion({ ctx }) {
   const [newInicial, setNewInicial] = useState("");
   const [newApellido, setNewApellido] = useState("");
   const [newCity, setNewCity] = useState("");
+  const [newYear, setNewYear] = useState(() => ctx.year || "2027");
   const [newSheet, setNewSheet] = useState("");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
@@ -1623,7 +1695,7 @@ function VistaConfiguracion({ ctx }) {
 
   // Edición inline y confirmación de borrado
   const [editingKey, setEditingKey] = useState(null);
-  const [editForm, setEditForm] = useState({ name: "", city: "", sheetInput: "" });
+  const [editForm, setEditForm] = useState({ name: "", city: "", sheet2026: "", sheet2027: "" });
   const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
 
@@ -1728,6 +1800,7 @@ function VistaConfiguracion({ ctx }) {
         name: computedDisplayName,
         clave: computedClave.toLowerCase(),
         city: newCity,
+        year: newYear,
         sheetInput: newSheet,
       });
       if (json.ok) {
@@ -1755,9 +1828,16 @@ function VistaConfiguracion({ ctx }) {
   };
 
   const startEdit = (c) => {
+    const urls = c.sheetUrlsByYear || {};
+    const ids = c.sheetsByYear || {};
     setEditingKey(c.key);
     setConfirmDeleteKey(null);
-    setEditForm({ name: c.name || "", city: c.city || "", sheetInput: c.sheetUrl || c.sheetId || "" });
+    setEditForm({
+      name: c.name || "",
+      city: c.city || "",
+      sheet2026: urls["2026"] || ids["2026"] || "",
+      sheet2027: urls["2027"] || ids["2027"] || "",
+    });
   };
 
   const handleSaveEdit = async (key) => {
@@ -1768,7 +1848,10 @@ function VistaConfiguracion({ ctx }) {
         key,
         name: editForm.name,
         city: editForm.city,
-        sheetInput: editForm.sheetInput,
+        sheetsByYear: {
+          "2026": editForm.sheet2026,
+          "2027": editForm.sheet2027,
+        },
       });
       if (json.ok) {
         setClients(json.clients || []);
@@ -1992,8 +2075,20 @@ function VistaConfiguracion({ ctx }) {
                 style={styles.cfgInput}
               />
             </div>
+            <div>
+              <label style={styles.cfgFieldLabel}>Año del tracker *</label>
+              <select
+                value={newYear}
+                onChange={(e) => setNewYear(e.target.value)}
+                style={styles.cfgInput}
+              >
+                {DEFAULT_YEARS.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
             <div style={{ gridColumn: "1 / -1" }}>
-              <label style={styles.cfgFieldLabel}>Link completo o ID del Google Sheets *</label>
+              <label style={styles.cfgFieldLabel}>Link completo o ID del Google Sheets ({newYear}) *</label>
               <input
                 type="text"
                 placeholder="https://docs.google.com/spreadsheets/d/1ABC.../edit"
@@ -2099,11 +2194,22 @@ function VistaConfiguracion({ ctx }) {
                         />
                       </div>
                       <div style={{ gridColumn: "1 / -1" }}>
-                        <label style={styles.cfgFieldLabel}>Link o ID del Google Sheets</label>
+                        <label style={styles.cfgFieldLabel}>Tracker 2026 (link o ID de Google Sheets)</label>
                         <input
                           type="text"
-                          value={editForm.sheetInput}
-                          onChange={(e) => setEditForm((f) => ({ ...f, sheetInput: e.target.value }))}
+                          placeholder="Deja vacío si no tiene tracker 2026"
+                          value={editForm.sheet2026}
+                          onChange={(e) => setEditForm((f) => ({ ...f, sheet2026: e.target.value }))}
+                          style={{ ...styles.cfgInput, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}
+                        />
+                      </div>
+                      <div style={{ gridColumn: "1 / -1" }}>
+                        <label style={styles.cfgFieldLabel}>Tracker 2027 (link o ID de Google Sheets)</label>
+                        <input
+                          type="text"
+                          placeholder="https://docs.google.com/spreadsheets/d/..."
+                          value={editForm.sheet2027}
+                          onChange={(e) => setEditForm((f) => ({ ...f, sheet2027: e.target.value }))}
                           style={{ ...styles.cfgInput, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}
                         />
                       </div>
@@ -2128,15 +2234,20 @@ function VistaConfiguracion({ ctx }) {
                         </span>
                         {c.city && <span style={{ fontSize: 12, color: "#8AA19E" }}>· {c.city}</span>}
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 5, flexWrap: "wrap" }}>
-                        <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: "#8AA19E" }}>
-                          ID: {c.sheetId ? c.sheetId.slice(0, 14) + "…" : "—"}
-                        </span>
-                        {c.sheetUrl && (
-                          <a href={c.sheetUrl} target="_blank" rel="noopener noreferrer" style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: "#0E7C7B", textDecoration: "none" }}>
-                            Ver tracker ↗
-                          </a>
-                        )}
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 5, flexWrap: "wrap" }}>
+                        {Object.entries(c.sheetUrlsByYear || (c.sheetUrl ? { "2026": c.sheetUrl } : {}))
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([yr, url]) => (
+                            <a
+                              key={yr}
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={styles.cfgYearLink}
+                            >
+                              📊 Tracker {yr} ↗
+                            </a>
+                          ))}
                       </div>
                     </div>
 
@@ -2340,6 +2451,10 @@ const styles = {
   cfgBadgeActive: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "#EBF7F5", color: "#0E7C7B" },
   cfgBadgePaused: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "#EEF3F2", color: "#5B6E6B" },
   cfgPreviewStrip: { display: "flex", flexWrap: "wrap", gap: "8px 22px", alignItems: "center", marginTop: 12, padding: "9px 13px", borderRadius: 9, background: "#F0F7F6", border: "1px solid #DCE4E2", fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 },
+  cfgYearLink: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: "#0E7C7B", background: "#EBF7F5", border: "1px solid #CBE7E2", borderRadius: 999, padding: "2px 9px", textDecoration: "none" },
+  yearSelect: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, fontWeight: 600, padding: "8px 12px", borderRadius: 999, border: "1px solid #0E7C7B", background: "#fff", color: "#0E7C7B", cursor: "pointer", colorScheme: "light" },
+  yearSelectDark: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, fontWeight: 600, padding: "8px 12px", borderRadius: 999, border: "1px solid #6FBDAE", background: "#183330", color: "#6FBDAE", cursor: "pointer", colorScheme: "dark" },
+  yearEmptyDark: { background: "#182B28", border: "1px solid #243A38", borderRadius: 14, padding: "36px 28px", textAlign: "center", maxWidth: 560, margin: "24px auto" },
 };
 
 // Variante oscura de los estilos de cabecera usados por TopBar cuando la vista activa es
