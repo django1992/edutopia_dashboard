@@ -24,8 +24,13 @@ function sha256(str) {
 }
 
 function verifyAdmin(req) {
-  const expected = process.env.ADMIN_PASSWORD;
-  if (!expected) {
+  const raw = process.env.ADMIN_PASSWORD || "";
+  const validPasswords = raw
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (validPasswords.length === 0) {
     return {
       ok: false,
       status: 503,
@@ -33,8 +38,13 @@ function verifyAdmin(req) {
       error: "Falta configurar la variable de entorno ADMIN_PASSWORD en Vercel para habilitar Configuración.",
     };
   }
-  const provided = req.headers["x-admin-password"] || "";
-  if (!provided || !crypto.timingSafeEqual(sha256(provided), sha256(expected))) {
+  const provided = String(req.headers["x-admin-password"] || "").trim();
+  const providedHash = sha256(provided);
+  const matched =
+    !!provided &&
+    validPasswords.some((expected) => crypto.timingSafeEqual(providedHash, sha256(expected)));
+
+  if (!matched) {
     return {
       ok: false,
       status: 401,
