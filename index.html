@@ -361,12 +361,14 @@ function Dashboard() {
     const FIRST_DATE = daily[0].d;
     const LAST_DATE = daily[daily.length - 1].d;
     const monthKeys = Array.from(new Set(daily.map((r) => r.d.slice(0, 7)))).sort();
+    const multiYear = new Set(monthKeys.map((k) => k.slice(0, 4))).size > 1;
     const todayKey = new Date().toISOString().slice(0, 7);
     const MONTHLY = monthKeys.map((key) => {
       const rows = daily.filter((r) => r.d.startsWith(key));
       const start = rows[0].d;
       const end = rows[rows.length - 1].d;
-      const label = MONTH_LABELS[key.slice(5, 7)] + (key === todayKey ? "*" : "");
+      const yearSuffix = multiYear ? " " + key.slice(2, 4) : "";
+      const label = MONTH_LABELS[key.slice(5, 7)] + yearSuffix + (key === todayKey ? "*" : "");
       return { key, month: label, start, end, ...aggregateExact(daily, start, end) };
     });
     const TOTAL = aggregateExact(daily, FIRST_DATE, LAST_DATE);

@@ -677,6 +677,7 @@ function TopBar({ ctx }) {
 
   const titleFor = { tabla: "Todos los clientes", sala: "Sala de control", tarjetas: "Resumen", finanzas: "Finanzas de Edutopia" }[view];
   const s = isDark ? darkTop : styles;
+  const multiYear = new Set(ALL_MONTHS.map((m) => m.key.slice(0, 4))).size > 1;
 
   return (
     <header style={s.header} className="odv-fade">
@@ -754,7 +755,7 @@ function TopBar({ ctx }) {
                 style={range.start === m.start && range.end === m.end ? styles.pillActive : styles.pill}
                 onClick={() => { setRangeTouched(true); setRange({ start: m.start, end: m.end }); }}
               >
-                {MONTH_LABELS[m.key.slice(5, 7)]}
+                {MONTH_LABELS[m.key.slice(5, 7)] + (multiYear ? " " + m.key.slice(2, 4) : "")}
               </button>
             ))}
           </div>
