@@ -12,14 +12,15 @@
 // La lógica de autenticación y parseo vive en api/_lib/sheetCore.js, compartida con
 // api/portfolio.js (endpoint agregado de la cartera de clientes) para no duplicar código.
 
-const { getAccessToken, getClients, getParam, readClientSheet } = require("./_lib/sheetCore");
+const { getAccessToken, getParam, readClientSheet } = require("./_lib/sheetCore");
+const { getActiveClients } = require("./_lib/clientsStore");
 
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "s-maxage=300, stale-while-revalidate=60");
   try {
-    const clients = getClients();
+    const clients = await getActiveClients();
     if (clients.length === 0) {
-      throw new Error("No hay clientes configurados. Agrega variables SHEET_ID_<CLIENTE> en Vercel.");
+      throw new Error("No hay clientes activos configurados. Agrega o activa clientes en Configuración.");
     }
 
     // Modo lista: devuelve solo la lista de clientes (sin el sheetId) para poblar el selector.
