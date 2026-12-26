@@ -1,21 +1,18 @@
 // /api/portfolio.js — Vercel Serverless Function (cartera de clientes)
 //
-// Devuelve TODOS los clientes en una sola llamada, para la vista de cartera:
-//   GET /api/portfolio  ->  { ok, syncedAt, clients: [{ key, name, city, ok, daily, ultimaAgenda }] }
+// Devuelve los clientes activos de un año concreto en una sola llamada:
+//   GET /api/portfolio?year=2026  ->  { ok, year, availableYears, syncedAt, clients: [...] }
 //
-// Reglas (ver README del handoff de diseño):
-//   1. Nunca hace los 12 fetch en serie: usa Promise.allSettled.
-//   2. Reutiliza getAccessToken() UNA sola vez para todos los clientes (el token sirve para los 12).
-//   3. Un cliente que falla no rompe la respuesta completa: vuelve con { ok:false, error }.
-//   4. La ciudad no vive en el Sheet — sale de clients.json (ver ese archivo).
-//
-// Cache: s-maxage más alto que api/sheet.js porque esta llamada hace bastante más trabajo
-// (12 clientes × ~5 pestañas cada uno). Si en producción esto se acerca al límite de tiempo
-// de la función serverless, el siguiente paso es cachear el resultado agregado en Vercel KV /
-// Upstash con un cron que lo recalcule cada 15 min, en vez de recalcularlo en cada visita.
+// Si un cliente tiene trackers separados por año (sheetsByYear: { "2026": "...", "2027": "..." }),
+// lee el tracker del año seleccionado y filtra las filas diarias a ese año.
 
-const { getAccessToken, readClientSheet } = require("./_lib/sheetCore");
-const { getActiveClients } = require("./_lib/clientsStore");
+const { getAccessToken, getParam, readClientSheet } = require("./_lib/sheetCore");
+const {
+  getActiveClients,
+  getAvailableYears,
+  normalizeYear,
+  sheetIdForYear,
+} = require("./_lib/clientsStore");
 
 let CLIENT_INFO = {};
 try {
@@ -33,18 +30,36 @@ function cityFor(client) {
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=120");
   try {
-    const clients = await getActiveClients();
+    const allActive = await getActiveClients();
+    const availableYears = getAvailableYears(allActive);
+    const requestedYear = normalizeYear(getParam(req, "year"));
+    const currentYear = String(new Date().getFullYear());
+    const year = requestedYear || (availableYears.includes(currentYear) ? currentYear : availableYears[0] || "2026");
+
+    const clients = allActive
+      .map((c) => ({ ...c, yearSheetId: sheetIdForYear(c, year) }))
+      .filter((c) => !!c.yearSheetId);
+
     if (clients.length === 0) {
-      throw new Error("No hay clientes activos configurados. Agrega o activa clientes en Configuración.");
+      res.status(200).json({
+        ok: true,
+        year,
+        availableYears,
+        syncedAt: new Date().toISOString(),
+        clients: [],
+      });
+      return;
     }
 
     const accessToken = await getAccessToken();
 
     const results = await Promise.allSettled(
       clients.map(async (client) => {
-        const { daily, ultimaAgenda } = await readClientSheet(accessToken, client.sheetId);
+        const { daily: allDaily, ultimaAgenda } = await readClientSheet(accessToken, client.yearSheetId);
+        const yearPrefix = year + "-";
+        const daily = allDaily.filter((r) => r.d.startsWith(yearPrefix));
         if (daily.length === 0) {
-          throw new Error(`No se reconoció ninguna tabla diaria en el Sheets de "${client.name}".`);
+          throw new Error(`No se reconoció ninguna tabla diaria de ${year} en el Sheets de "${client.name}".`);
         }
         return {
           key: client.key,
@@ -53,8 +68,7 @@ module.exports = async (req, res) => {
           ok: true,
           daily,
           ultimaAgenda,
-          // Link directo al Google Sheets del cliente (botón "Ver tracker" en cartera.html).
-          sheetUrl: `https://docs.google.com/spreadsheets/d/${client.sheetId}/edit`,
+          sheetUrl: `https://docs.google.com/spreadsheets/d/${client.yearSheetId}/edit`,
         };
       })
     );
@@ -68,14 +82,14 @@ module.exports = async (req, res) => {
         ok: false,
         error: String(r.reason && r.reason.message ? r.reason.message : r.reason),
         daily: [],
-        // El link al tracker no depende de que la lectura del Sheets haya funcionado -- sigue
-        // siendo útil para que Humberto vaya a revisar manualmente por qué falló.
-        sheetUrl: `https://docs.google.com/spreadsheets/d/${clients[i].sheetId}/edit`,
+        sheetUrl: `https://docs.google.com/spreadsheets/d/${clients[i].yearSheetId}/edit`,
       };
     });
 
     res.status(200).json({
       ok: true,
+      year,
+      availableYears,
       syncedAt: new Date().toISOString(),
       clients: clientsOut,
     });
