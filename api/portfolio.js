@@ -14,7 +14,8 @@
 // de la función serverless, el siguiente paso es cachear el resultado agregado en Vercel KV /
 // Upstash con un cron que lo recalcule cada 15 min, en vez de recalcularlo en cada visita.
 
-const { getAccessToken, getClients, readClientSheet } = require("./_lib/sheetCore");
+const { getAccessToken, readClientSheet } = require("./_lib/sheetCore");
+const { getActiveClients } = require("./_lib/clientsStore");
 
 let CLIENT_INFO = {};
 try {
@@ -23,17 +24,18 @@ try {
   CLIENT_INFO = {};
 }
 
-function cityFor(key) {
-  const entry = CLIENT_INFO[key];
+function cityFor(client) {
+  if (client && client.city) return client.city;
+  const entry = client && CLIENT_INFO[client.key];
   return (entry && entry.city) || null;
 }
 
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=120");
   try {
-    const clients = getClients();
+    const clients = await getActiveClients();
     if (clients.length === 0) {
-      throw new Error("No hay clientes configurados. Agrega variables SHEET_ID_<CLIENTE> en Vercel.");
+      throw new Error("No hay clientes activos configurados. Agrega o activa clientes en Configuración.");
     }
 
     const accessToken = await getAccessToken();
@@ -47,7 +49,7 @@ module.exports = async (req, res) => {
         return {
           key: client.key,
           name: client.name,
-          city: cityFor(client.key),
+          city: cityFor(client),
           ok: true,
           daily,
           ultimaAgenda,
@@ -62,7 +64,7 @@ module.exports = async (req, res) => {
       return {
         key: clients[i].key,
         name: clients[i].name,
-        city: cityFor(clients[i].key),
+        city: cityFor(clients[i]),
         ok: false,
         error: String(r.reason && r.reason.message ? r.reason.message : r.reason),
         daily: [],

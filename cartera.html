@@ -47,6 +47,7 @@ const VIEWS = [
   { key: "sala", label: "Sala de control" },
   { key: "tarjetas", label: "Resumen" },
   { key: "finanzas", label: "Finanzas" },
+  { key: "config", label: "Configuración" },
 ];
 
 const MES_ORDEN = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -520,7 +521,7 @@ function Cartera() {
 
       <TopBar ctx={ctx} />
 
-      {showThresholds && view !== "finanzas" && (
+      {showThresholds && view !== "finanzas" && view !== "config" && (
         <div style={isDark ? styles.thresholdsPanelDark : styles.thresholdsPanel} className="odv-fade">
           <span style={isDark ? styles.thresholdsLabelDark : styles.thresholdsLabel}>Umbrales de semáforo por métrica (se guardan en este navegador y los usa también el panel individual de cada cliente):</span>
           <div style={styles.thresholdsGrid}>
@@ -553,6 +554,7 @@ function Cartera() {
       {view === "sala" && <VistaSala ctx={ctx} />}
       {view === "tarjetas" && <VistaTarjetas ctx={ctx} />}
       {view === "finanzas" && <VistaFinanzas ctx={ctx} />}
+      {view === "config" && <VistaConfiguracion ctx={ctx} />}
       </div>
     </div>
   );
@@ -582,7 +584,10 @@ const SIDEBAR_SECTIONS = [
     ],
   },
 ];
-const SIDEBAR_BOTTOM_ITEMS = [{ label: "Fuentes de datos", soon: true }, { label: "Configuración", soon: true }];
+const SIDEBAR_BOTTOM_ITEMS = [
+  { label: "Fuentes de datos", soon: true },
+  { label: VIEWS.find((v) => v.key === "config").label, view: "config" },
+];
 
 function Sidebar({ ctx }) {
   const { view, setView, rankedByRoas, linkFor, sidebarQuery, setSidebarQuery } = ctx;
@@ -632,9 +637,16 @@ function Sidebar({ ctx }) {
 
         <div style={{ ...styles.sidebarSection, borderTop: "1px solid #182B28", paddingTop: 10 }}>
           {SIDEBAR_BOTTOM_ITEMS.map((it) => (
-            <button key={it.label} className="odv-pill" disabled title="Próximamente" style={styles.sidebarNavItemSoon}>
+            <button
+              key={it.label}
+              className="odv-pill"
+              disabled={!!it.soon}
+              title={it.soon ? "Próximamente" : undefined}
+              style={it.soon ? styles.sidebarNavItemSoon : (view === it.view ? styles.sidebarNavItemActive : styles.sidebarNavItem)}
+              onClick={() => it.view && setView(it.view)}
+            >
               <span>{it.label}</span>
-              <span style={styles.sidebarSoonTag}>Pronto</span>
+              {it.soon && <span style={styles.sidebarSoonTag}>Pronto</span>}
             </button>
           ))}
         </div>
@@ -675,20 +687,48 @@ function TopBar({ ctx }) {
   const { rows, status, portfolio, fetchLive, showThresholds, setShowThresholds, bounds, ALL_MONTHS,
     range, setRange, rangeTouched, setRangeTouched, isFullRange, view, isDark } = ctx;
 
-  const titleFor = { tabla: "Todos los clientes", sala: "Sala de control", tarjetas: "Resumen", finanzas: "Finanzas de Edutopia" }[view];
+  const titleFor = {
+    tabla: "Todos los clientes",
+    sala: "Sala de control",
+    tarjetas: "Resumen",
+    finanzas: "Finanzas de Edutopia",
+    config: "Configuración",
+  }[view];
   const s = isDark ? darkTop : styles;
   const multiYear = new Set(ALL_MONTHS.map((m) => m.key.slice(0, 4))).size > 1;
 
   return (
     <header style={s.header} className="odv-fade">
       <div>
-        <div style={s.eyebrow}>{view === "finanzas" ? "CONTROL EMPRESARIAL · EDUTOPIA" : "CARTERA · META ADS × VENTAS"}</div>
+        <div style={s.eyebrow}>
+          {view === "finanzas"
+            ? "CONTROL EMPRESARIAL · EDUTOPIA"
+            : view === "config"
+              ? "ADMINISTRACIÓN · CARTERA DE CLIENTES"
+              : "CARTERA · META ADS × VENTAS"}
+        </div>
         <h1 style={s.h1}>{titleFor}</h1>
         <div style={s.subtitle}>
           {view === "finanzas"
             ? "ingresos, gastos y utilidad de la empresa, mes a mes"
-            : <>{rows.length} cuenta{rows.length === 1 ? "" : "s"} · {ctx.rangeLabel} · cifras exactas por día</>}
+            : view === "config"
+              ? "agrega, edita, pausa o elimina clientes con efecto inmediato (sin redeploy)"
+              : <>{rows.length} cuenta{rows.length === 1 ? "" : "s"} · {ctx.rangeLabel} · cifras exactas por día</>}
         </div>
+        {ctx.isMobile && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
+            {VIEWS.map((v) => (
+              <button
+                key={v.key}
+                className="odv-pill"
+                style={view === v.key ? styles.pillActive : styles.pill}
+                onClick={() => ctx.setView(v.key)}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div style={styles.controlsCol}>
@@ -711,6 +751,10 @@ function TopBar({ ctx }) {
                 ↻ Actualizar
               </span>
             </>
+          ) : view === "config" ? (
+            <span style={{ ...s.statusBadge, color: "#5B6E6B" }}>
+              {rows.length} cuenta{rows.length === 1 ? "" : "s"} activa{rows.length === 1 ? "" : "s"} en cartera
+            </span>
           ) : (
             <>
               {status === "loading" && (
@@ -739,7 +783,7 @@ function TopBar({ ctx }) {
           )}
         </div>
 
-        {bounds && view !== "finanzas" && (
+        {bounds && view !== "finanzas" && view !== "config" && (
           <div style={styles.pillRow}>
             <button
               className="odv-pill"
@@ -1521,6 +1565,627 @@ function VistaFinanzas({ ctx }) {
   );
 }
 
+// ======================= VISTA 5 — Configuración (gestión fácil de clientes) =======================
+const ADMIN_PASS_KEY = "cartera:adminPass";
+
+function loadAdminPass() {
+  try { return sessionStorage.getItem(ADMIN_PASS_KEY) || ""; } catch (e) { return ""; }
+}
+function saveAdminPass(val) {
+  try {
+    if (val) sessionStorage.setItem(ADMIN_PASS_KEY, val);
+    else sessionStorage.removeItem(ADMIN_PASS_KEY);
+  } catch (e) {}
+}
+
+function VistaConfiguracion({ ctx }) {
+  const { fetchLive } = ctx;
+  const [adminPass, setAdminPass] = useState(() => loadAdminPass());
+  const [passInput, setPassInput] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
+  const [authError, setAuthError] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const [clients, setClients] = useState([]);
+  const [source, setSource] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [serviceEmail, setServiceEmail] = useState("sheets-reader@edutopia-dashboard.iam.gserviceaccount.com");
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  // Formulario "Agregar cliente" (misma lógica de Balance [2026]: Tipo + Nombre clínica + Inicial + Apellido)
+  const CLIENT_TYPES = ["CLINICA", "DRA", "DR", "SALON", "CENTRO", "OTRO"];
+  const [newTipo, setNewTipo] = useState("CLINICA");
+  const [newTipoOtro, setNewTipoOtro] = useState("");
+  const [newClinica, setNewClinica] = useState("");
+  const [newInicial, setNewInicial] = useState("");
+  const [newApellido, setNewApellido] = useState("");
+  const [newCity, setNewCity] = useState("");
+  const [newSheet, setNewSheet] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const cleanToken = (s) =>
+    String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "");
+
+  const effectiveTipo = (newTipo === "OTRO" ? newTipoOtro : newTipo).trim().toUpperCase();
+  const clinicaUpper = newClinica.trim().toUpperCase();
+  const computedDisplayName = [effectiveTipo, clinicaUpper].filter(Boolean).join(" ");
+  const ownerPrefix = cleanToken(newInicial).slice(0, 1) + cleanToken(newApellido);
+  const clinicSuffix = cleanToken(effectiveTipo) + cleanToken(clinicaUpper);
+  const computedClave = ownerPrefix && clinicSuffix
+    ? `${ownerPrefix}_${clinicSuffix}`
+    : clinicSuffix;
+
+  // Edición inline y confirmación de borrado
+  const [editingKey, setEditingKey] = useState(null);
+  const [editForm, setEditForm] = useState({ name: "", city: "", sheetInput: "" });
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState(null);
+  const [busyKey, setBusyKey] = useState(null);
+
+  // Filtros y banner de feedback
+  const [filterMode, setFilterMode] = useState("todos"); // todos | activos | pausados
+  const [search, setSearch] = useState("");
+  const [notice, setNotice] = useState(null); // { type: "ok"|"error", text }
+
+  const apiCall = async (method, body, queryStr, passOverride) => {
+    const pass = passOverride !== undefined ? passOverride : adminPass;
+    const res = await fetch("/api/clients" + (queryStr || ""), {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "x-admin-password": pass,
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const json = await res.json();
+    return { status: res.status, json };
+  };
+
+  const loadList = async (passToUse) => {
+    setLoading(true);
+    setAuthError(null);
+    try {
+      const { status, json } = await apiCall("GET", undefined, "?t=" + Date.now(), passToUse);
+      if (json.ok) {
+        setClients(json.clients || []);
+        setSource(json.source || null);
+        setUpdatedAt(json.updatedAt || null);
+        if (json.serviceAccountEmail) setServiceEmail(json.serviceAccountEmail);
+        setUnlocked(true);
+        setAdminPass(passToUse);
+        saveAdminPass(passToUse);
+      } else {
+        setUnlocked(false);
+        if (status === 401) saveAdminPass("");
+        setAuthError(json.error || "No se pudo verificar el acceso.");
+      }
+    } catch (err) {
+      setAuthError("Error de conexión: " + String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (adminPass) loadList(adminPass);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleUnlock = (e) => {
+    e.preventDefault();
+    if (!passInput.trim()) return;
+    loadList(passInput.trim());
+  };
+
+  const handleLock = () => {
+    saveAdminPass("");
+    setAdminPass("");
+    setPassInput("");
+    setUnlocked(false);
+    setNotice(null);
+  };
+
+  const handleCopyEmail = () => {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(serviceEmail).catch(() => {});
+    }
+    setCopiedEmail(true);
+    setTimeout(() => setCopiedEmail(false), 2000);
+  };
+
+  const handleTestSheet = async () => {
+    if (!newSheet.trim()) {
+      setTestResult({ ok: false, error: "Primero pega el link o ID del Google Sheets." });
+      return;
+    }
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const { json } = await apiCall("POST", { action: "test", sheetInput: newSheet });
+      setTestResult(json);
+    } catch (err) {
+      setTestResult({ ok: false, error: String(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    setNotice(null);
+    if (!computedDisplayName) {
+      setNotice({ type: "error", text: "Completa el tipo y el nombre de la clínica." });
+      return;
+    }
+    setSaving(true);
+    try {
+      const { json } = await apiCall("POST", {
+        name: computedDisplayName,
+        clave: computedClave.toLowerCase(),
+        city: newCity,
+        sheetInput: newSheet,
+      });
+      if (json.ok) {
+        setClients(json.clients || []);
+        setSource("blob");
+        setUpdatedAt(json.updatedAt || null);
+        setNewTipo("CLINICA");
+        setNewTipoOtro("");
+        setNewClinica("");
+        setNewInicial("");
+        setNewApellido("");
+        setNewCity("");
+        setNewSheet("");
+        setTestResult(null);
+        setNotice({ type: "ok", text: `Cliente "${json.client.name}" (${json.client.key.toUpperCase()}) agregado. La cartera se actualizó automáticamente.` });
+        fetchLive();
+      } else {
+        setNotice({ type: "error", text: json.error || "No se pudo agregar el cliente." });
+      }
+    } catch (err) {
+      setNotice({ type: "error", text: String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEdit = (c) => {
+    setEditingKey(c.key);
+    setConfirmDeleteKey(null);
+    setEditForm({ name: c.name || "", city: c.city || "", sheetInput: c.sheetUrl || c.sheetId || "" });
+  };
+
+  const handleSaveEdit = async (key) => {
+    setBusyKey(key);
+    setNotice(null);
+    try {
+      const { json } = await apiCall("PUT", {
+        key,
+        name: editForm.name,
+        city: editForm.city,
+        sheetInput: editForm.sheetInput,
+      });
+      if (json.ok) {
+        setClients(json.clients || []);
+        setSource("blob");
+        setUpdatedAt(json.updatedAt || null);
+        setEditingKey(null);
+        setNotice({ type: "ok", text: `Cliente "${json.client.name}" actualizado.` });
+        fetchLive();
+      } else {
+        setNotice({ type: "error", text: json.error || "No se pudo guardar los cambios." });
+      }
+    } catch (err) {
+      setNotice({ type: "error", text: String(err) });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleActive = async (c) => {
+    setBusyKey(c.key);
+    setConfirmDeleteKey(null);
+    setNotice(null);
+    try {
+      const { json } = await apiCall("PUT", { key: c.key, active: !c.active });
+      if (json.ok) {
+        setClients(json.clients || []);
+        setSource("blob");
+        setUpdatedAt(json.updatedAt || null);
+        setNotice({
+          type: "ok",
+          text: json.client.active
+            ? `"${json.client.name}" reactivado — vuelve a aparecer en la cartera.`
+            : `"${json.client.name}" pausado — salió de la cartera pero conserva su link para reactivarlo cuando quieras.`,
+        });
+        fetchLive();
+      } else {
+        setNotice({ type: "error", text: json.error || "No se pudo cambiar el estado." });
+      }
+    } catch (err) {
+      setNotice({ type: "error", text: String(err) });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDelete = async (c) => {
+    setBusyKey(c.key);
+    setNotice(null);
+    try {
+      const { json } = await apiCall("DELETE", { key: c.key }, "?key=" + encodeURIComponent(c.key));
+      if (json.ok) {
+        setClients(json.clients || []);
+        setSource("blob");
+        setUpdatedAt(json.updatedAt || null);
+        setConfirmDeleteKey(null);
+        setNotice({ type: "ok", text: `Cliente "${c.name}" eliminado definitivamente.` });
+        fetchLive();
+      } else {
+        setNotice({ type: "error", text: json.error || "No se pudo eliminar el cliente." });
+      }
+    } catch (err) {
+      setNotice({ type: "error", text: String(err) });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  if (!unlocked) {
+    return (
+      <div style={styles.cfgLockCard} className="odv-fade">
+        <div style={styles.cfgLockTitle}>Acceso de administrador</div>
+        <div style={styles.cfgLockText}>
+          Ingresa la contraseña de administrador para agregar, editar, pausar o eliminar clientes de la cartera.
+        </div>
+        <form onSubmit={handleUnlock} style={{ display: "flex", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
+          <input
+            type="password"
+            placeholder="Contraseña de administrador"
+            value={passInput}
+            onChange={(e) => setPassInput(e.target.value)}
+            style={{ ...styles.cfgInput, flex: 1, minWidth: 220 }}
+            autoFocus
+          />
+          <button type="submit" disabled={loading} style={styles.cfgPrimaryBtn}>
+            {loading ? "Verificando…" : "Desbloquear"}
+          </button>
+        </form>
+        {authError && <div style={styles.cfgErrorBox}>{authError}</div>}
+      </div>
+    );
+  }
+
+  const activosCount = clients.filter((c) => c.active !== false).length;
+  const pausadosCount = clients.length - activosCount;
+  const q = normText(search);
+  const visibleClients = clients.filter((c) => {
+    if (filterMode === "activos" && c.active === false) return false;
+    if (filterMode === "pausados" && c.active !== false) return false;
+    if (q && !normText(c.name).includes(q) && !normText(c.city || "").includes(q)) return false;
+    return true;
+  });
+
+  return (
+    <div className="odv-fade">
+      {/* Barra superior de estado del almacén y cierre de sesión */}
+      <div style={styles.cfgTopStrip}>
+        <div style={{ fontSize: 12.5, color: "#5B6E6B" }}>
+          {source === "env" ? (
+            <>Mostrando los {clients.length} clientes iniciales de Vercel. Al guardar tu primer cambio se migran automáticamente a almacenamiento dinámico.</>
+          ) : (
+            <>Almacenamiento dinámico activo · {activosCount} activos, {pausadosCount} pausados{updatedAt ? ` · último cambio ${timeAgo(updatedAt)}` : ""}.</>
+          )}
+        </div>
+        <button type="button" onClick={handleLock} style={styles.cfgGhostBtn}>
+          🔒 Bloquear sesión
+        </button>
+      </div>
+
+      {notice && (
+        <div style={notice.type === "ok" ? styles.cfgOkBox : styles.cfgErrorBox}>
+          {notice.type === "ok" ? "✓ " : "⚠ "}{notice.text}
+        </div>
+      )}
+
+      {/* Paso 1: Correo de la cuenta de servicio con botón de copia rápida */}
+      <div style={styles.panel}>
+        <div style={styles.panelTitle}>Cómo agregar un cliente nuevo (2 pasos)</div>
+        <div style={styles.cfgGuideRow}>
+          <div style={{ flex: 1, minWidth: 260 }}>
+            <div style={styles.cfgStepLabel}>PASO 1 · COMPARTIR GOOGLE SHEETS</div>
+            <div style={{ fontSize: 13, color: "#5B6E6B", lineHeight: 1.5, marginTop: 4 }}>
+              Abre el Google Sheets del cliente → <b>Compartir</b> → agrega este correo con rol <b>Lector</b>:
+            </div>
+            <div style={styles.cfgEmailRow}>
+              <code style={styles.cfgEmailCode}>{serviceEmail}</code>
+              <button type="button" onClick={handleCopyEmail} style={styles.cfgSecondaryBtn}>
+                {copiedEmail ? "✓ Copiado" : "Copiar correo"}
+              </button>
+            </div>
+          </div>
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <div style={styles.cfgStepLabel}>PASO 2 · PEGAR LINK Y GUARDAR</div>
+            <div style={{ fontSize: 13, color: "#5B6E6B", lineHeight: 1.5, marginTop: 4 }}>
+              Pega la URL completa del Google Sheets abajo, usa <b>Probar conexión</b> para confirmar que detecta los días y guarda. Aparece al instante sin redeploy.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Formulario para agregar cliente */}
+      <div style={styles.panel}>
+        <div style={styles.panelTitle}>Agregar cliente nuevo</div>
+        <form onSubmit={handleCreate}>
+          <div style={styles.cfgFormGrid}>
+            <div>
+              <label style={styles.cfgFieldLabel}>Tipo *</label>
+              <select
+                value={newTipo}
+                onChange={(e) => setNewTipo(e.target.value)}
+                style={styles.cfgInput}
+              >
+                {CLIENT_TYPES.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </div>
+            {newTipo === "OTRO" && (
+              <div>
+                <label style={styles.cfgFieldLabel}>Especificar tipo *</label>
+                <input
+                  type="text"
+                  placeholder="Ej. ESTETICA"
+                  value={newTipoOtro}
+                  onChange={(e) => setNewTipoOtro(e.target.value)}
+                  style={styles.cfgInput}
+                  required
+                />
+              </div>
+            )}
+            <div>
+              <label style={styles.cfgFieldLabel}>Nombre clínica / marca *</label>
+              <input
+                type="text"
+                placeholder="Ej. DENTOFACIAL, ANDES, LARA"
+                value={newClinica}
+                onChange={(e) => setNewClinica(e.target.value)}
+                style={styles.cfgInput}
+                required
+              />
+            </div>
+            <div>
+              <label style={styles.cfgFieldLabel}>Inicial primer nombre *</label>
+              <input
+                type="text"
+                maxLength={1}
+                placeholder="Ej. D"
+                value={newInicial}
+                onChange={(e) => setNewInicial(e.target.value.slice(0, 1).toUpperCase())}
+                style={{ ...styles.cfgInput, textTransform: "uppercase" }}
+                required
+              />
+            </div>
+            <div>
+              <label style={styles.cfgFieldLabel}>Apellido *</label>
+              <input
+                type="text"
+                placeholder="Ej. INOSTROZA"
+                value={newApellido}
+                onChange={(e) => setNewApellido(e.target.value)}
+                style={styles.cfgInput}
+                required
+              />
+            </div>
+            <div>
+              <label style={styles.cfgFieldLabel}>Ciudad (opcional)</label>
+              <input
+                type="text"
+                placeholder="Ej. Viña del Mar"
+                value={newCity}
+                onChange={(e) => setNewCity(e.target.value)}
+                style={styles.cfgInput}
+              />
+            </div>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <label style={styles.cfgFieldLabel}>Link completo o ID del Google Sheets *</label>
+              <input
+                type="text"
+                placeholder="https://docs.google.com/spreadsheets/d/1ABC.../edit"
+                value={newSheet}
+                onChange={(e) => { setNewSheet(e.target.value); setTestResult(null); }}
+                style={{ ...styles.cfgInput, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12.5 }}
+                required
+              />
+            </div>
+          </div>
+
+          {(computedDisplayName || computedClave) && (
+            <div style={styles.cfgPreviewStrip}>
+              <span>
+                <span style={{ color: "#5B6E6B" }}>Nombre en dashboard:</span>{" "}
+                <b style={{ color: "#0B1F1D" }}>{computedDisplayName || "—"}</b>
+              </span>
+              <span>
+                <span style={{ color: "#5B6E6B" }}>Clave generada:</span>{" "}
+                <code style={{ color: "#0E7C7B", fontWeight: 600 }}>{computedClave || "—"}</code>
+              </span>
+            </div>
+          )}
+
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14, alignItems: "center" }}>
+            <button type="button" onClick={handleTestSheet} disabled={testing} style={styles.cfgSecondaryBtn}>
+              {testing ? "Probando conexión…" : "Probar conexión"}
+            </button>
+            <button type="submit" disabled={saving} style={styles.cfgPrimaryBtn}>
+              {saving ? "Guardando…" : "+ Agregar cliente"}
+            </button>
+          </div>
+
+          {testResult && (
+            <div style={testResult.ok ? styles.cfgOkBox : styles.cfgErrorBox}>
+              {testResult.ok ? (
+                <>
+                  ✓ Conexión exitosa · <b>{testResult.tabsCount}</b> pestañas · <b>{testResult.daysCount}</b> días detectados ({fmtDate(testResult.firstDate)} – {fmtDate(testResult.lastDate)})
+                  {testResult.ultimaAgenda && <> · última agenda: {testResult.ultimaAgenda.nombre}</>}
+                </>
+              ) : (
+                <>⚠ {testResult.error}</>
+              )}
+            </div>
+          )}
+        </form>
+      </div>
+
+      {/* Lista de clientes existentes */}
+      <div style={styles.panel}>
+        <div style={styles.toolbar}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div style={{ ...styles.panelTitle, marginBottom: 0 }}>Clientes configurados</div>
+            <button className="odv-pill" style={filterMode === "todos" ? styles.pillActive : styles.pill} onClick={() => setFilterMode("todos")}>
+              Todos · {clients.length}
+            </button>
+            <button className="odv-pill" style={filterMode === "activos" ? styles.pillActive : styles.pill} onClick={() => setFilterMode("activos")}>
+              Activos · {activosCount}
+            </button>
+            <button className="odv-pill" style={filterMode === "pausados" ? styles.pillActive : styles.pill} onClick={() => setFilterMode("pausados")}>
+              Pausados · {pausadosCount}
+            </button>
+          </div>
+          <input
+            type="text"
+            placeholder="Buscar cliente…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={styles.searchInput}
+          />
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {visibleClients.length === 0 && (
+            <div style={{ color: "#8AA19E", fontSize: 13, padding: "12px 0" }}>No hay clientes en este filtro.</div>
+          )}
+          {visibleClients.map((c) => {
+            const isActive = c.active !== false;
+            const isEditing = editingKey === c.key;
+            const isConfirmingDel = confirmDeleteKey === c.key;
+            const isBusy = busyKey === c.key;
+            return (
+              <div key={c.key} style={{ ...styles.cfgClientRow, opacity: isActive ? 1 : 0.78 }}>
+                {isEditing ? (
+                  <div style={{ width: "100%" }}>
+                    <div style={styles.cfgFormGrid}>
+                      <div>
+                        <label style={styles.cfgFieldLabel}>Nombre</label>
+                        <input
+                          type="text"
+                          value={editForm.name}
+                          onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                          style={styles.cfgInput}
+                        />
+                      </div>
+                      <div>
+                        <label style={styles.cfgFieldLabel}>Ciudad</label>
+                        <input
+                          type="text"
+                          value={editForm.city}
+                          onChange={(e) => setEditForm((f) => ({ ...f, city: e.target.value }))}
+                          style={styles.cfgInput}
+                        />
+                      </div>
+                      <div style={{ gridColumn: "1 / -1" }}>
+                        <label style={styles.cfgFieldLabel}>Link o ID del Google Sheets</label>
+                        <input
+                          type="text"
+                          value={editForm.sheetInput}
+                          onChange={(e) => setEditForm((f) => ({ ...f, sheetInput: e.target.value }))}
+                          style={{ ...styles.cfgInput, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 }}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                      <button type="button" disabled={isBusy} onClick={() => handleSaveEdit(c.key)} style={styles.cfgPrimaryBtn}>
+                        {isBusy ? "Guardando…" : "Guardar cambios"}
+                      </button>
+                      <button type="button" onClick={() => setEditingKey(null)} style={styles.cfgGhostBtn}>
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ flex: 1, minWidth: 220 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span style={{ width: 8, height: 8, borderRadius: "50%", background: isActive ? "#0E7C7B" : "#8AA19E", flex: "none" }} />
+                        <span style={{ fontWeight: 600, fontSize: 14, color: "#0B1F1D" }}>{c.name}</span>
+                        <span style={isActive ? styles.cfgBadgeActive : styles.cfgBadgePaused}>
+                          {isActive ? "Activo" : "Pausado"}
+                        </span>
+                        {c.city && <span style={{ fontSize: 12, color: "#8AA19E" }}>· {c.city}</span>}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 5, flexWrap: "wrap" }}>
+                        <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: "#8AA19E" }}>
+                          ID: {c.sheetId ? c.sheetId.slice(0, 14) + "…" : "—"}
+                        </span>
+                        {c.sheetUrl && (
+                          <a href={c.sheetUrl} target="_blank" rel="noopener noreferrer" style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: "#0E7C7B", textDecoration: "none" }}>
+                            Ver tracker ↗
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      {isConfirmingDel ? (
+                        <>
+                          <span style={{ fontSize: 12, color: "#B54A3F", fontWeight: 600 }}>¿Eliminar definitivo?</span>
+                          <button type="button" disabled={isBusy} onClick={() => handleDelete(c)} style={styles.cfgDangerBtn}>
+                            {isBusy ? "Eliminando…" : "Sí, eliminar"}
+                          </button>
+                          <button type="button" onClick={() => setConfirmDeleteKey(null)} style={styles.cfgGhostBtn}>
+                            Cancelar
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" disabled={isBusy} onClick={() => startEdit(c)} style={styles.cfgGhostBtn}>
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleActive(c)}
+                            style={isActive ? styles.cfgWarnBtn : styles.cfgSecondaryBtn}
+                          >
+                            {isBusy ? "…" : isActive ? "Pausar" : "Reactivar"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => { setConfirmDeleteKey(c.key); setEditingKey(null); }}
+                            style={styles.cfgDangerGhostBtn}
+                          >
+                            Eliminar
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const styles = {
   // --- Menú lateral (Sidebar) -- chrome nuevo y persistente, siempre oscuro sin importar la
   // vista activa (a diferencia de `page`, que cambia de claro a oscuro solo en Sala de control).
@@ -1650,6 +2315,31 @@ const styles = {
   ayerMetricsGrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px 8px", marginTop: 12 },
   ayerMetricLabel: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: "0.03em", color: "#748B88", marginBottom: 3 },
   ayerMetricValue: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 13, fontWeight: 600 },
+
+  // --- Configuración (gestión de clientes) ---
+  cfgLockCard: { maxWidth: 500, background: "#fff", border: "1px solid #E1E8E6", borderRadius: 14, padding: "26px 28px" },
+  cfgLockTitle: { fontFamily: "'Space Grotesk', sans-serif", fontSize: 18, fontWeight: 700, color: "#0B1F1D" },
+  cfgLockText: { fontSize: 13.5, color: "#5B6E6B", marginTop: 6, lineHeight: 1.5 },
+  cfgTopStrip: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap", background: "#fff", border: "1px solid #E1E8E6", borderRadius: 12, padding: "12px 16px", marginBottom: 16 },
+  cfgGuideRow: { display: "flex", gap: 24, flexWrap: "wrap" },
+  cfgStepLabel: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, letterSpacing: "0.06em", color: "#0E7C7B", fontWeight: 600 },
+  cfgEmailRow: { display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" },
+  cfgEmailCode: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, background: "#F0F7F6", color: "#0B1F1D", padding: "6px 10px", borderRadius: 8, border: "1px solid #DCE4E2", wordBreak: "break-all" },
+  cfgFormGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 },
+  cfgFieldLabel: { display: "block", fontFamily: "'IBM Plex Mono', monospace", fontSize: 11, color: "#5B6E6B", marginBottom: 5 },
+  cfgInput: { width: "100%", fontFamily: "'Inter', sans-serif", fontSize: 13.5, padding: "9px 12px", borderRadius: 8, border: "1px solid #DCE4E2", background: "#fff", color: "#12201F" },
+  cfgPrimaryBtn: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, fontWeight: 600, padding: "9px 16px", borderRadius: 8, border: "1px solid #0E7C7B", background: "#0E7C7B", color: "#fff", cursor: "pointer" },
+  cfgSecondaryBtn: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, fontWeight: 600, padding: "8px 14px", borderRadius: 8, border: "1px solid #0E7C7B", background: "#F0F7F6", color: "#0E7C7B", cursor: "pointer" },
+  cfgGhostBtn: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 500, padding: "7px 12px", borderRadius: 8, border: "1px solid #DCE4E2", background: "#fff", color: "#5B6E6B", cursor: "pointer" },
+  cfgWarnBtn: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600, padding: "7px 12px", borderRadius: 8, border: "1px solid #EBD8AE", background: "#FDF6E9", color: "#8A6B22", cursor: "pointer" },
+  cfgDangerBtn: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 600, padding: "7px 12px", borderRadius: 8, border: "1px solid #B54A3F", background: "#B54A3F", color: "#fff", cursor: "pointer" },
+  cfgDangerGhostBtn: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 11.5, fontWeight: 500, padding: "7px 12px", borderRadius: 8, border: "1px solid #F2CFCB", background: "#FFF8F7", color: "#B54A3F", cursor: "pointer" },
+  cfgOkBox: { marginTop: 12, marginBottom: 12, padding: "10px 14px", borderRadius: 10, background: "#EBF7F5", border: "1px solid #BFE3DE", color: "#0E5D5C", fontSize: 13, lineHeight: 1.45 },
+  cfgErrorBox: { marginTop: 12, marginBottom: 12, padding: "10px 14px", borderRadius: 10, background: "#FDF2F1", border: "1px solid #F2CFCB", color: "#9C372D", fontSize: 13, lineHeight: 1.45 },
+  cfgClientRow: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14, flexWrap: "wrap", padding: "13px 16px", borderRadius: 12, border: "1px solid #E1E8E6", background: "#FAFCFB" },
+  cfgBadgeActive: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "#EBF7F5", color: "#0E7C7B" },
+  cfgBadgePaused: { fontFamily: "'IBM Plex Mono', monospace", fontSize: 10.5, fontWeight: 600, padding: "2px 8px", borderRadius: 999, background: "#EEF3F2", color: "#5B6E6B" },
+  cfgPreviewStrip: { display: "flex", flexWrap: "wrap", gap: "8px 22px", alignItems: "center", marginTop: 12, padding: "9px 13px", borderRadius: 9, background: "#F0F7F6", border: "1px solid #DCE4E2", fontFamily: "'IBM Plex Mono', monospace", fontSize: 12 },
 };
 
 // Variante oscura de los estilos de cabecera usados por TopBar cuando la vista activa es
