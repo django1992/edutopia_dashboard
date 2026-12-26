@@ -1,20 +1,16 @@
 // /api/clients.js — Vercel Serverless Function (administración de clientes desde Configuración)
 //
-// Protegido por contraseña de administrador (header `x-admin-password` validado contra la
-// variable de entorno `ADMIN_PASSWORD` en Vercel).
-//
-// Operaciones:
-//   GET    /api/clients                     -> lista todos los clientes (activos y pausados)
-//   POST   /api/clients { action: "test" }  -> prueba acceso y estructura de un Google Sheets
-//   POST   /api/clients { name, sheetInput, city } -> agrega un cliente nuevo
-//   PUT    /api/clients { key, ... }        -> edita nombre/ciudad/sheet o pausa/reactiva (active)
-//   DELETE /api/clients?key=...             -> elimina definitivamente un cliente
+// Protegido por contraseña de administrador (header `x-admin-password` validado contra
+// `ADMIN_PASSWORD`, que admite múltiples claves separadas por coma).
+// Soporta múltiples años por cliente mediante `sheetsByYear` (ej. { "2026": "...", "2027": "..." }).
 
 const crypto = require("crypto");
 const { getAccessToken, getParam, readClientSheet } = require("./_lib/sheetCore");
 const {
   extractSheetId,
   slugifyKey,
+  normalizeYear,
+  getAvailableYears,
   loadClientsStore,
   saveClientsStore,
 } = require("./_lib/clientsStore");
@@ -74,11 +70,32 @@ async function readJsonBody(req) {
   });
 }
 
-function withSheetUrl(c) {
+function withSheetUrls(c) {
+  const sheetsByYear = c.sheetsByYear || (c.sheetId ? { "2026": c.sheetId } : {});
+  const sheetUrlsByYear = {};
+  for (const [y, id] of Object.entries(sheetsByYear)) {
+    if (id) sheetUrlsByYear[y] = `https://docs.google.com/spreadsheets/d/${id}/edit`;
+  }
+  const years = Object.keys(sheetUrlsByYear).sort();
   return {
     ...c,
-    sheetUrl: c.sheetId ? `https://docs.google.com/spreadsheets/d/${c.sheetId}/edit` : null,
+    sheetsByYear,
+    sheetUrlsByYear,
+    sheetUrl: sheetUrlsByYear["2026"] || (years.length ? sheetUrlsByYear[years[years.length - 1]] : null),
   };
+}
+
+function findSheetConflict(clients, sheetId, ignoreKey) {
+  for (const c of clients) {
+    if (ignoreKey && c.key === ignoreKey) continue;
+    if (c.sheetId === sheetId) return c;
+    if (c.sheetsByYear) {
+      for (const id of Object.values(c.sheetsByYear)) {
+        if (id === sheetId) return c;
+      }
+    }
+  }
+  return null;
 }
 
 module.exports = async (req, res) => {
@@ -106,8 +123,9 @@ module.exports = async (req, res) => {
         ok: true,
         source,
         updatedAt,
+        availableYears: getAvailableYears(clients),
         serviceAccountEmail,
-        clients: clients.map(withSheetUrl),
+        clients: clients.map(withSheetUrls),
       });
       return;
     }
@@ -161,42 +179,69 @@ module.exports = async (req, res) => {
 
     if (method === "POST") {
       const name = String(body.name || "").trim();
-      const sheetId = extractSheetId(body.sheetInput || body.sheetUrl || body.sheetId);
       const city = body.city && String(body.city).trim() ? String(body.city).trim() : null;
-
       if (!name) {
         res.status(400).json({ ok: false, error: "Escribe el nombre del cliente." });
         return;
       }
-      if (!sheetId) {
-        res.status(400).json({
-          ok: false,
-          error: "Pega un link completo de Google Sheets (https://docs.google.com/spreadsheets/d/...) o un ID válido.",
-        });
+
+      const sheetsByYear = {};
+      if (body.sheetsByYear && typeof body.sheetsByYear === "object") {
+        for (const [y, rawVal] of Object.entries(body.sheetsByYear)) {
+          const yr = normalizeYear(y);
+          const trimmed = String(rawVal || "").trim();
+          if (!yr || !trimmed) continue;
+          const id = extractSheetId(trimmed);
+          if (!id) {
+            res.status(400).json({ ok: false, error: `El link o ID del Google Sheets para ${yr} no es válido.` });
+            return;
+          }
+          sheetsByYear[yr] = id;
+        }
+      } else {
+        const yr = normalizeYear(body.year) || "2026";
+        const id = extractSheetId(body.sheetInput || body.sheetUrl || body.sheetId);
+        if (!id) {
+          res.status(400).json({
+            ok: false,
+            error: "Pega un link completo de Google Sheets (https://docs.google.com/spreadsheets/d/...) o un ID válido.",
+          });
+          return;
+        }
+        sheetsByYear[yr] = id;
+      }
+
+      if (Object.keys(sheetsByYear).length === 0) {
+        res.status(400).json({ ok: false, error: "Agrega al menos un Google Sheets (2026 o 2027)." });
         return;
       }
 
       const { clients } = await loadClientsStore();
-      const existingBySheet = clients.find((c) => c.sheetId === sheetId);
-      if (existingBySheet) {
-        res.status(409).json({
-          ok: false,
-          error: `Ese Google Sheets ya está registrado bajo el cliente "${existingBySheet.name}".`,
-        });
-        return;
+      for (const id of Object.values(sheetsByYear)) {
+        const conflict = findSheetConflict(clients, id, null);
+        if (conflict) {
+          res.status(409).json({
+            ok: false,
+            error: `Ese Google Sheets ya está registrado bajo el cliente "${conflict.name}".`,
+          });
+          return;
+        }
       }
 
       const now = new Date().toISOString();
       const requestedKey = String(body.key || body.clave || "").trim();
       const key = slugifyKey(requestedKey || name, clients.map((c) => c.key));
-      const created = { key, name, sheetId, city, active: true, createdAt: now, updatedAt: now };
+      const years = Object.keys(sheetsByYear).sort();
+      const primarySheetId = sheetsByYear["2026"] || sheetsByYear[years[years.length - 1]];
+      const created = { key, name, sheetId: primarySheetId, sheetsByYear, city, active: true, createdAt: now, updatedAt: now };
       const saved = await saveClientsStore([...clients, created]);
 
       res.status(201).json({
         ok: true,
-        client: withSheetUrl(created),
+        client: withSheetUrls(created),
+        availableYears: getAvailableYears(saved.clients),
         updatedAt: saved.updatedAt,
-        clients: saved.clients.map(withSheetUrl),
+        clients: saved.clients.map(withSheetUrls),
       });
       return;
     }
@@ -222,34 +267,69 @@ module.exports = async (req, res) => {
         return;
       }
 
-      let nextSheetId = current.sheetId;
-      const rawSheet = body.sheetInput !== undefined ? body.sheetInput : (body.sheetUrl !== undefined ? body.sheetUrl : body.sheetId);
-      if (rawSheet !== undefined) {
-        const parsedId = extractSheetId(rawSheet);
-        if (!parsedId) {
-          res.status(400).json({ ok: false, error: "El link o ID del Google Sheets no es válido." });
+      const nextSheetsByYear = { ...(current.sheetsByYear || (current.sheetId ? { "2026": current.sheetId } : {})) };
+
+      if (body.sheetsByYear && typeof body.sheetsByYear === "object") {
+        for (const [y, rawVal] of Object.entries(body.sheetsByYear)) {
+          const yr = normalizeYear(y);
+          if (!yr) continue;
+          const trimmed = String(rawVal || "").trim();
+          if (!trimmed) {
+            delete nextSheetsByYear[yr];
+          } else {
+            const parsedId = extractSheetId(trimmed);
+            if (!parsedId) {
+              res.status(400).json({ ok: false, error: `El link o ID del Google Sheets para ${yr} no es válido.` });
+              return;
+            }
+            const conflict = findSheetConflict(clients, parsedId, key);
+            if (conflict) {
+              res.status(409).json({
+                ok: false,
+                error: `Ese Google Sheets (${yr}) ya pertenece al cliente "${conflict.name}".`,
+              });
+              return;
+            }
+            nextSheetsByYear[yr] = parsedId;
+          }
+        }
+        if (Object.keys(nextSheetsByYear).length === 0) {
+          res.status(400).json({ ok: false, error: "El cliente debe conservar al menos un Google Sheets asignado." });
           return;
         }
-        const conflict = clients.find((c) => c.key !== key && c.sheetId === parsedId);
-        if (conflict) {
-          res.status(409).json({
-            ok: false,
-            error: `Ese Google Sheets ya pertenece al cliente "${conflict.name}".`,
-          });
-          return;
+      } else {
+        const rawSheet = body.sheetInput !== undefined ? body.sheetInput : (body.sheetUrl !== undefined ? body.sheetUrl : body.sheetId);
+        if (rawSheet !== undefined) {
+          const yr = normalizeYear(body.year) || "2026";
+          const parsedId = extractSheetId(rawSheet);
+          if (!parsedId) {
+            res.status(400).json({ ok: false, error: "El link o ID del Google Sheets no es válido." });
+            return;
+          }
+          const conflict = findSheetConflict(clients, parsedId, key);
+          if (conflict) {
+            res.status(409).json({
+              ok: false,
+              error: `Ese Google Sheets ya pertenece al cliente "${conflict.name}".`,
+            });
+            return;
+          }
+          nextSheetsByYear[yr] = parsedId;
         }
-        nextSheetId = parsedId;
       }
 
       const nextCity = body.city !== undefined
         ? (String(body.city || "").trim() || null)
         : current.city;
       const nextActive = typeof body.active === "boolean" ? body.active : current.active;
+      const years = Object.keys(nextSheetsByYear).sort();
+      const primarySheetId = nextSheetsByYear["2026"] || (years.length ? nextSheetsByYear[years[years.length - 1]] : current.sheetId);
 
       const updated = {
         ...current,
         name: nextName,
-        sheetId: nextSheetId,
+        sheetId: primarySheetId,
+        sheetsByYear: nextSheetsByYear,
         city: nextCity,
         active: nextActive,
         updatedAt: new Date().toISOString(),
@@ -261,9 +341,10 @@ module.exports = async (req, res) => {
 
       res.status(200).json({
         ok: true,
-        client: withSheetUrl(updated),
+        client: withSheetUrls(updated),
+        availableYears: getAvailableYears(saved.clients),
         updatedAt: saved.updatedAt,
-        clients: saved.clients.map(withSheetUrl),
+        clients: saved.clients.map(withSheetUrls),
       });
       return;
     }
@@ -287,8 +368,9 @@ module.exports = async (req, res) => {
       res.status(200).json({
         ok: true,
         deletedKey: key,
+        availableYears: getAvailableYears(saved.clients),
         updatedAt: saved.updatedAt,
-        clients: saved.clients.map(withSheetUrl),
+        clients: saved.clients.map(withSheetUrls),
       });
       return;
     }
