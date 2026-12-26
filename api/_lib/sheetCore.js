@@ -211,15 +211,33 @@ function parseDaily(rows) {
     });
     if (Object.keys(colOf).length < 5) continue; // bloque no reconocido, seguir buscando
 
-    // Leer filas siguientes hasta que ya no haya una fecha DD/MM/YY válida en las primeras columnas.
+    // Determinar la columna fija de fecha de este bloque sin inspeccionar columnas de métricas
+    // (como Inversión o Impresiones). Si en una fila de TOTAL la celda de fecha está vacía,
+    // escanear columnas 0..3 hacía que un total de Impresiones entre 43.831 y 51.500 se
+    // interpretara como número de serie de fecha (años 2020-2041), duplicando totales en
+    // meses fantasma.
+    const metricCols = new Set(Object.values(colOf));
+    const minMetricCol = Math.min(...Object.values(colOf));
+    const firstDataRow = rows[r + 1] || [];
+    let dateCol = row.findIndex(
+      (cell, idx) => !metricCols.has(idx) && norm(cell) === "fecha" && isoFromCell(firstDataRow[idx])
+    );
+    if (dateCol === -1) {
+      const maxDateCol = Math.min(4, minMetricCol, firstDataRow.length);
+      for (let c = 0; c < maxDateCol; c++) {
+        if (!metricCols.has(c) && isoFromCell(firstDataRow[c])) {
+          dateCol = c;
+          break;
+        }
+      }
+    }
+    if (dateCol === -1) continue;
+
+    // Leer filas siguientes únicamente desde la columna fija de fecha hasta que se corte el bloque.
     let rr = r + 1;
     while (rr < rows.length) {
       const dataRow = rows[rr] || [];
-      let iso = null;
-      for (let c = 0; c < Math.min(4, dataRow.length); c++) {
-        iso = isoFromCell(dataRow[c]);
-        if (iso) break;
-      }
+      const iso = isoFromCell(dataRow[dateCol]);
       if (!iso) break; // fin de este bloque de días
 
       if (!seen.has(iso)) {
